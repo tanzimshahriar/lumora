@@ -1,13 +1,23 @@
+import { TrailerPlayer } from '@/components/media/TrailerPlayer'
 import { buttonStyles } from '@/components/ui/button'
 import { requireUser } from '@/lib/auth/session'
-import { parseTitleParams, titleHref } from '@/lib/media'
+import {
+  formatTimestamp,
+  parseTitleParams,
+  titleHref,
+  watchHref,
+} from '@/lib/media'
 import { getTitleDetails, isTmdbConfigured } from '@/lib/tmdb'
-import { ArrowLeft, Clapperboard } from 'lucide-react'
+import { FINISHED_AT, getProgress, progressShare } from '@/lib/viewing'
+import { ArrowLeft, Clapperboard, RotateCcw } from 'lucide-react'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 
-type Props = { params: Promise<{ type: string; id: string }> }
+type Props = {
+  params: Promise<{ type: string; id: string }>
+  searchParams: Promise<{ from?: string | string[] }>
+}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const parsed = parseTitleParams(await params)
@@ -18,26 +28,39 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: details ? `${details.title} · Trailer` : 'Trailer' }
 }
 
-export default async function WatchPage({ params }: Props) {
-  await requireUser()
+export default async function WatchPage({ params, searchParams }: Props) {
+  const user = await requireUser()
   if (!isTmdbConfigured()) redirect('/browse')
 
   const parsed = parseTitleParams(await params)
   if (!parsed) notFound()
-  const details = await getTitleDetails(parsed.type, parsed.id)
+  const [details, progress, { from }] = await Promise.all([
+    getTitleDetails(parsed.type, parsed.id),
+    getProgress(user.id, parsed.type, parsed.id),
+    searchParams,
+  ])
   if (!details) notFound()
 
   const back = titleHref(details)
+  const resumeAt =
+    from !== 'start' &&
+    progress &&
+    progress.videoKey === details.trailerKey &&
+    progressShare(progress.position, progress.duration) < FINISHED_AT
+      ? progress.position
+      : 0
 
   return (
     <main className="fixed inset-0 bg-black">
       {details.trailerKey ? (
-        <iframe
-          src={`https://www.youtube-nocookie.com/embed/${details.trailerKey}?autoplay=1&rel=0&playsinline=1&iv_load_policy=3`}
-          title={`${details.title} trailer`}
-          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-          allowFullScreen
-          className="absolute inset-0 size-full"
+        <TrailerPlayer
+          // Remount when starting over so the player honours the new start.
+          key={resumeAt}
+          type={details.type}
+          id={details.id}
+          videoKey={details.trailerKey}
+          title={details.title}
+          startAt={resumeAt}
         />
       ) : (
         <div className="grid h-full place-items-center px-6 text-center">
@@ -79,6 +102,26 @@ export default async function WatchPage({ params }: Props) {
             {details.title}
           </p>
         </div>
+        {resumeAt > 0 && (
+          <Link
+            href={`${watchHref(details)}?from=start`}
+            replace
+            className={buttonStyles({
+              variant: 'glass',
+              size: 'sm',
+              className: 'pointer-events-auto ml-auto',
+            })}
+          >
+            <RotateCcw aria-hidden="true" />
+            <span>
+              Start over
+              <span className="sr-only">
+                {' '}
+                (resumed at {formatTimestamp(resumeAt)})
+              </span>
+            </span>
+          </Link>
+        )}
       </div>
     </main>
   )

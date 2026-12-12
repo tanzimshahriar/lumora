@@ -7,7 +7,7 @@ export default function BrowsePage() {
   return (
     <Catalog
       scope="all"
-      showWatchlist
+      personalized
       rows={[
         { id: 'trending', variant: 'poster' },
         { id: 'popularMovies' },

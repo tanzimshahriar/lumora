@@ -1,6 +1,6 @@
 import { cn } from '@/lib/cn'
 import { tmdbImage, titleHref, type Title } from '@/lib/media'
-import { Star } from 'lucide-react'
+import { Play, Star } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
 
@@ -20,11 +20,17 @@ export function TitleCard({
   title,
   variant = 'backdrop',
   fluid = false,
+  href,
+  progress,
 }: {
   title: Title
   variant?: CardVariant
   /** Fill the parent's width (grids) instead of a fixed row width. */
   fluid?: boolean
+  /** Defaults to the title's details page. */
+  href?: string
+  /** 0–1 share watched; shows a progress bar and a play affordance. */
+  progress?: number
 }) {
   const src = tmdbImage(
     variant === 'poster' ? title.posterPath : title.backdropPath,
@@ -33,7 +39,7 @@ export function TitleCard({
 
   return (
     <Link
-      href={titleHref(title)}
+      href={href ?? titleHref(title)}
       className={cn(
         'group/card block shrink-0 rounded-xl outline-offset-4',
         fluid ? 'w-full' : widths[variant],
@@ -68,15 +74,30 @@ export function TitleCard({
           )}
         />
 
+        {progress !== undefined && (
+          <span
+            aria-hidden="true"
+            className="absolute top-1/2 left-1/2 grid size-12 -translate-1/2 scale-90 place-items-center rounded-full glass bg-black/40 opacity-0 transition duration-300 group-hover/card:scale-100 group-hover/card:opacity-100 group-focus-visible/card:opacity-100"
+          >
+            <Play className="size-5 translate-x-px fill-current text-white" />
+          </span>
+        )}
+
         <div
           className={cn(
             'absolute inset-x-0 bottom-0 p-3 transition duration-500 ease-out-expo sm:p-4',
+            progress !== undefined && 'pb-5 sm:pb-6',
             variant === 'poster' &&
               'translate-y-2 opacity-0 group-hover/card:translate-y-0 group-hover/card:opacity-100 group-focus-visible/card:translate-y-0 group-focus-visible/card:opacity-100',
           )}
         >
           <p className="line-clamp-2 text-sm leading-snug font-semibold text-white sm:text-[15px]">
             {title.title}
+            {progress !== undefined && (
+              <span className="sr-only">
+                , {Math.round(progress * 100)}% watched
+              </span>
+            )}
           </p>
           {(meta || title.rating) && (
             <p className="mt-1 flex items-center gap-2 text-xs text-zinc-300">
@@ -90,6 +111,15 @@ export function TitleCard({
             </p>
           )}
         </div>
+
+        {progress !== undefined && (
+          <div className="absolute inset-x-3 bottom-2.5 h-1 overflow-hidden rounded-full bg-white/25 sm:inset-x-4 sm:bottom-3">
+            <div
+              className="h-full rounded-full bg-accent"
+              style={{ width: `${Math.max(progress, 0.03) * 100}%` }}
+            />
+          </div>
+        )}
       </div>
     </Link>
   )

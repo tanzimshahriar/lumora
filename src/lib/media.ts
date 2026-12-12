@@ -35,6 +35,14 @@ export function formatRuntime(minutes: number) {
   return h ? `${h}h${m ? ` ${m}m` : ''}` : `${m}m`
 }
 
+/** Formats seconds as m:ss (or h:mm:ss). */
+export function formatTimestamp(seconds: number) {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = String(Math.floor(seconds % 60)).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
+}
+
 /** Parses `/[type]/[id]` route params, returning null for anything invalid. */
 export function parseTitleParams(params: { type: string; id: string }) {
   const id = Number(params.id)

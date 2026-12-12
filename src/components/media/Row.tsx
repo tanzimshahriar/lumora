@@ -3,7 +3,7 @@ import { cn } from '@/lib/cn'
 import { RowScroller } from './RowScroller'
 import { TitleCard, type CardVariant } from './TitleCard'
 
-const slug = (label: string) =>
+export const rowId = (label: string) =>
   `row-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
 
 export function RowHeading({ id, label }: { id?: string; label: string }) {
@@ -26,7 +26,7 @@ export function Row({
   titles: Title[]
   variant?: CardVariant
 }) {
-  const id = slug(label)
+  const id = rowId(label)
   return (
     <section aria-labelledby={id}>
       <RowHeading id={id} label={label} />

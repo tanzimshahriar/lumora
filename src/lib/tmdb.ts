@@ -8,6 +8,26 @@ export interface CastMember {
   profilePath: string | null
 }
 
+export interface SeasonSummary {
+  number: number
+  name: string
+  episodeCount: number
+}
+
+export interface Episode {
+  number: number
+  name: string
+  overview: string
+  stillPath: string | null
+  runtime: number | null
+  airDate: string | null
+}
+
+export interface UpcomingTitle {
+  title: Title
+  releaseDate: string
+}
+
 export interface TitleDetails extends Title {
   tagline: string | null
   runtime: number | null
@@ -17,6 +37,7 @@ export interface TitleDetails extends Title {
   credits: { role: string; names: string[] } | null
   cast: CastMember[]
   related: Title[]
+  seasonList: SeasonSummary[]
 }
 
 export interface Featured {
@@ -87,6 +108,7 @@ interface RawDetails extends RawTitle {
   runtime?: number
   episode_run_time?: number[]
   number_of_seasons?: number
+  seasons?: { season_number: number; name: string; episode_count: number }[]
   created_by?: { name: string }[]
   videos?: { results: RawVideo[] }
   credits?: {
@@ -191,6 +213,9 @@ export const collections = {
   trending: { label: 'Trending this week', path: '/trending/all/week' },
   trendingMovies: { label: 'Trending films', path: '/trending/movie/week' },
   trendingTv: { label: 'Trending series', path: '/trending/tv/week' },
+  top10: { label: 'Top 10 today', path: '/trending/all/day' },
+  top10Movies: { label: 'Top 10 films today', path: '/trending/movie/day' },
+  top10Tv: { label: 'Top 10 series today', path: '/trending/tv/day' },
   popularMovies: { label: 'Popular films', path: '/movie/popular' },
   nowPlaying: { label: 'In cinemas now', path: '/movie/now_playing' },
   topRatedMovies: { label: 'Critically acclaimed', path: '/movie/top_rated' },
@@ -295,6 +320,93 @@ export async function getFeatured(
   return { title, trailerKey: pickTrailer(videos.results) }
 }
 
+/** Today's ten most-watched titles, ranked. */
+export async function getTop10(scope: 'all' | MediaType): Promise<Title[]> {
+  const id: CollectionId =
+    scope === 'movie' ? 'top10Movies' : scope === 'tv' ? 'top10Tv' : 'top10'
+  const titles = await getCollection(id)
+  return titles.filter((t) => t.posterPath).slice(0, 10)
+}
+
+export async function getRecommendations(
+  type: MediaType,
+  id: number,
+): Promise<Title[]> {
+  const [page, genreNames] = await Promise.all([
+    tmdb<Page<RawTitle>>(`/${type}/${id}/recommendations`),
+    getGenreNames(),
+  ])
+  return toTitles(page.results, type, genreNames)
+}
+
+export async function getSeasonEpisodes(
+  id: number,
+  season: number,
+): Promise<Episode[] | null> {
+  try {
+    const raw = await tmdb<{
+      episodes?: {
+        episode_number: number
+        name: string
+        overview: string
+        still_path: string | null
+        runtime: number | null
+        air_date: string | null
+      }[]
+    }>(`/tv/${id}/season/${season}`)
+    return (raw.episodes ?? []).map((e) => ({
+      number: e.episode_number,
+      name: e.name,
+      overview: e.overview,
+      stillPath: e.still_path,
+      runtime: e.runtime || null,
+      airDate: e.air_date || null,
+    }))
+  } catch (error) {
+    if (error instanceof TmdbNotFoundError) return null
+    throw error
+  }
+}
+
+const isoDate = (date: Date) => date.toISOString().slice(0, 10)
+
+/** Films and series premiering in the next two months, soonest first. */
+export async function getUpcoming(): Promise<UpcomingTitle[]> {
+  const today = new Date()
+  const from = isoDate(today)
+  const to = isoDate(new Date(today.getTime() + 60 * 24 * HOUR * 1000))
+  const [movies, tv, genreNames] = await Promise.all([
+    tmdb<Page<RawTitle>>('/discover/movie', {
+      sort_by: 'popularity.desc',
+      region: 'US',
+      with_release_type: '2|3',
+      'release_date.gte': from,
+      'release_date.lte': to,
+    }),
+    tmdb<Page<RawTitle>>('/discover/tv', {
+      ...TV_NOISE,
+      sort_by: 'popularity.desc',
+      'first_air_date.gte': from,
+      'first_air_date.lte': to,
+    }),
+    getGenreNames(),
+  ])
+
+  const upcoming = (results: RawTitle[], type: MediaType) =>
+    results.flatMap((raw) => {
+      const releaseDate = raw.release_date || raw.first_air_date
+      const title = toTitle(raw, type, genreNames)
+      return title?.backdropPath && releaseDate && releaseDate >= from
+        ? [{ title, releaseDate }]
+        : []
+    })
+
+  return [
+    ...upcoming(movies.results, 'movie').slice(0, 12),
+    ...upcoming(tv.results, 'tv').slice(0, 8),
+  ].sort((a, b) => a.releaseDate.localeCompare(b.releaseDate))
+}
+
 export async function search(query: string): Promise<Title[]> {
   const [page, genreNames] = await Promise.all([
     tmdb<Page<RawTitle>>(
@@ -395,5 +507,16 @@ export async function getTitleDetails(
       profilePath: c.profile_path,
     })),
     related: related.slice(0, 18),
+    seasonList: (raw.seasons ?? [])
+      // Season 0 holds specials; list it last, and only if it has episodes.
+      .filter((s) => s.episode_count > 0)
+      .sort(
+        (a, b) => (a.season_number || Infinity) - (b.season_number || Infinity),
+      )
+      .map((s) => ({
+        number: s.season_number,
+        name: s.name,
+        episodeCount: s.episode_count,
+      })),
   }
 }

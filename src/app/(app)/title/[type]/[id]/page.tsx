@@ -1,16 +1,22 @@
 import { CastRow } from '@/components/media/CastRow'
+import { Episodes } from '@/components/media/Episodes'
+import { RatingButtons } from '@/components/media/RatingButtons'
 import { Row } from '@/components/media/Row'
 import { WatchlistButton } from '@/components/media/WatchlistButton'
 import { buttonStyles } from '@/components/ui/button'
 import { requireUser } from '@/lib/auth/session'
 import {
   formatRuntime,
+  formatTimestamp,
   mediaLabel,
   parseTitleParams,
+  titleHref,
   tmdbImage,
   watchHref,
 } from '@/lib/media'
+import { getRating } from '@/lib/ratings'
 import { getTitleDetails } from '@/lib/tmdb'
+import { FINISHED_AT, getProgress, progressShare } from '@/lib/viewing'
 import { isInWatchlist } from '@/lib/watchlist'
 import { Play, Star } from 'lucide-react'
 import type { Metadata } from 'next'
@@ -18,7 +24,10 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
-type Props = { params: Promise<{ type: string; id: string }> }
+type Props = {
+  params: Promise<{ type: string; id: string }>
+  searchParams: Promise<{ season?: string | string[] }>
+}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const parsed = parseTitleParams(await params)
@@ -35,16 +44,30 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 }
 
-export default async function TitlePage({ params }: Props) {
+export default async function TitlePage({ params, searchParams }: Props) {
   const parsed = parseTitleParams(await params)
   if (!parsed) notFound()
 
   const user = await requireUser()
-  const [details, saved] = await Promise.all([
+  const [details, saved, rating, progress, { season }] = await Promise.all([
     getTitleDetails(parsed.type, parsed.id),
     isInWatchlist(user.id, parsed.type, parsed.id),
+    getRating(user.id, parsed.type, parsed.id),
+    getProgress(user.id, parsed.type, parsed.id),
+    searchParams,
   ])
   if (!details) notFound()
+
+  const resume =
+    progress &&
+    progress.videoKey === details.trailerKey &&
+    progressShare(progress.position, progress.duration) < FINISHED_AT
+      ? progress
+      : null
+
+  const currentSeason =
+    details.seasonList.find((s) => String(s.number) === season) ??
+    details.seasonList[0]
 
   const backdrop = tmdbImage(details.backdropPath)
   const poster = tmdbImage(details.posterPath)
@@ -155,7 +178,7 @@ export default async function TitlePage({ params }: Props) {
                   className={buttonStyles({ size: 'lg' })}
                 >
                   <Play aria-hidden="true" className="fill-current" />
-                  Play trailer
+                  {resume ? 'Resume trailer' : 'Play trailer'}
                 </Link>
               ) : (
                 <span
@@ -173,12 +196,44 @@ export default async function TitlePage({ params }: Props) {
                 id={details.id}
                 initialSaved={saved}
               />
+              <RatingButtons
+                type={details.type}
+                id={details.id}
+                initialRating={rating}
+              />
             </div>
+
+            {resume && (
+              <div className="mt-5 flex items-center gap-3 text-sm text-zinc-400">
+                <div className="h-1 w-40 overflow-hidden rounded-full bg-white/20">
+                  <div
+                    className="h-full rounded-full bg-accent"
+                    style={{
+                      width: `${progressShare(resume.position, resume.duration) * 100}%`,
+                    }}
+                  />
+                </div>
+                <span>
+                  {formatTimestamp(resume.position)} of{' '}
+                  {formatTimestamp(resume.duration)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </section>
 
       <div className="space-y-6 pt-4 pb-16">
+        {details.type === 'tv' && currentSeason && (
+          <div className="pb-6">
+            <Episodes
+              id={details.id}
+              basePath={titleHref(details)}
+              seasons={details.seasonList}
+              current={currentSeason}
+            />
+          </div>
+        )}
         {details.cast.length > 0 && <CastRow cast={details.cast} />}
         {details.related.length > 0 && (
           <Row label="More like this" titles={details.related} />

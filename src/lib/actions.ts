@@ -1,10 +1,11 @@
 'use server'
 
 import { db } from '@/db'
-import { users, watchlist } from '@/db/schema'
+import { ratings, users, viewingProgress, watchlist } from '@/db/schema'
 import { DEMO_EMAIL } from '@/lib/site'
 import { requireUser } from '@/lib/auth/session'
 import { getTitle } from '@/lib/tmdb'
+import { FINISHED_AT, progressShare } from '@/lib/viewing'
 import { hash } from 'bcryptjs'
 import { and, eq } from 'drizzle-orm'
 import { refresh } from 'next/cache'
@@ -47,6 +48,134 @@ export async function setWatchlisted(input: z.input<typeof watchlistInput>) {
 
   refresh()
   return { saved }
+}
+
+const titleRef = z.object({
+  type: z.enum(['movie', 'tv']),
+  id: z.number().int().positive(),
+})
+
+const progressInput = titleRef.extend({
+  videoKey: z.string().regex(/^[\w-]{6,32}$/),
+  position: z.number().int().nonnegative(),
+  duration: z.number().int().positive(),
+})
+
+/**
+ * Records where the user is in a trailer. Called while it plays, so it
+ * doesn't refresh the page; finished videos drop out of Continue watching.
+ */
+export async function saveProgress(input: z.input<typeof progressInput>) {
+  const user = await requireUser()
+  const { type, id, videoKey, position, duration } = progressInput.parse(input)
+  const match = and(
+    eq(viewingProgress.userId, user.id),
+    eq(viewingProgress.mediaType, type),
+    eq(viewingProgress.mediaId, id),
+  )
+
+  if (
+    progressShare(position, duration) >= FINISHED_AT ||
+    duration - position < 5
+  ) {
+    await db.delete(viewingProgress).where(match)
+    return
+  }
+  // A few seconds in is a bounce, not something to come back to.
+  if (position < 5) return
+
+  const values = {
+    videoKey,
+    positionSeconds: position,
+    durationSeconds: duration,
+    updatedAt: new Date(),
+  }
+  const updated = await db
+    .update(viewingProgress)
+    .set(values)
+    .where(match)
+    .returning({ id: viewingProgress.mediaId })
+  if (updated.length > 0) return
+
+  const title = await getTitle(type, id)
+  if (!title) throw new Error('Title not found')
+  await db
+    .insert(viewingProgress)
+    .values({
+      userId: user.id,
+      mediaType: type,
+      mediaId: id,
+      title: title.title,
+      posterPath: title.posterPath,
+      backdropPath: title.backdropPath,
+      ...values,
+    })
+    .onConflictDoUpdate({
+      target: [
+        viewingProgress.userId,
+        viewingProgress.mediaType,
+        viewingProgress.mediaId,
+      ],
+      set: values,
+    })
+}
+
+export async function removeFromContinueWatching(
+  input: z.input<typeof titleRef>,
+) {
+  const user = await requireUser()
+  const { type, id } = titleRef.parse(input)
+  await db
+    .delete(viewingProgress)
+    .where(
+      and(
+        eq(viewingProgress.userId, user.id),
+        eq(viewingProgress.mediaType, type),
+        eq(viewingProgress.mediaId, id),
+      ),
+    )
+  refresh()
+}
+
+const ratingInput = titleRef.extend({
+  rating: z.union([z.literal(-1), z.literal(1), z.literal(2)]).nullable(),
+})
+
+/** Sets the user's rating for a title; `null` clears it. */
+export async function rateTitle(input: z.input<typeof ratingInput>) {
+  const user = await requireUser()
+  const { type, id, rating } = ratingInput.parse(input)
+
+  if (rating === null) {
+    await db
+      .delete(ratings)
+      .where(
+        and(
+          eq(ratings.userId, user.id),
+          eq(ratings.mediaType, type),
+          eq(ratings.mediaId, id),
+        ),
+      )
+  } else {
+    const title = await getTitle(type, id)
+    if (!title) throw new Error('Title not found')
+    await db
+      .insert(ratings)
+      .values({
+        userId: user.id,
+        mediaType: type,
+        mediaId: id,
+        title: title.title,
+        rating,
+      })
+      .onConflictDoUpdate({
+        target: [ratings.userId, ratings.mediaType, ratings.mediaId],
+        set: { rating, title: title.title, updatedAt: new Date() },
+      })
+  }
+
+  refresh()
+  return { rating }
 }
 
 const signUpInput = z.object({

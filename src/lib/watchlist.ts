@@ -42,3 +42,12 @@ export async function isInWatchlist(
     .limit(1)
   return rows.length > 0
 }
+
+/** Keys (`type-id`) of everything on the user's list, for bulk lookups. */
+export async function getWatchlistKeys(userId: string) {
+  const rows = await db
+    .select({ type: watchlist.mediaType, id: watchlist.mediaId })
+    .from(watchlist)
+    .where(eq(watchlist.userId, userId))
+  return new Set(rows.map((row) => `${row.type}-${row.id}`))
+}
