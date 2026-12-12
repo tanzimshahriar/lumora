@@ -127,6 +127,12 @@ Deploy to Vercel or any Node host. Set `DATABASE_URL`, `NEXTAUTH_SECRET`,
 `NEXTAUTH_URL` and `TMDB_TOKEN`, then run `npm run db:migrate` against the
 production database.
 
+On Vercel, the free Postgres option is Neon: in the project, open **Storage**,
+then **Create Database**, then **Neon**, and connect it to every environment.
+It sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED` for you (remove any older
+`DATABASE_URL` first). The `vercel-build` script applies migrations before
+each build, so no manual migrate step is needed there.
+
 Choose a project name and domain that are your own. Avoid names or URLs that
 reference an existing streaming brand: browsers' safe-browsing systems flag
 look-alike sign-in pages as phishing.
